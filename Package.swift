@@ -28,14 +28,12 @@ let package = Package(
         .library(name: "TreeBuilder", targets: ["TreeBuilder"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax", "509.0.0"..<"606.0.0"),
-        .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),
+        .package(url: "https://github.com/apple/swift-collections", from: "1.1.0")
     ],
     targets: [
         .target(
             name: "Tokenizer",
             dependencies: [
-                .target(name: "TokenizerMacros"),
                 .target(name: "HTMLEntities"),
                 .product(name: "DequeModule", package: "swift-collections"),
             ],
@@ -43,7 +41,6 @@ let package = Package(
                 .defaults,
                 .treatWarning("EmbeddedRestrictions", as: .error),
                 .unsafeFlags(["-cross-module-optimization"], .when(configuration: .release)),
-                .enableExperimentalFeature("CodeItemMacros"),
             ],
         ),
         .target(
@@ -55,13 +52,6 @@ let package = Package(
                 .defaults,
                 .treatWarning("EmbeddedRestrictions", as: .error),
                 .unsafeFlags(["-cross-module-optimization"], .when(configuration: .release)),
-            ],
-        ),
-        .macro(
-            name: "TokenizerMacros",
-            dependencies: [
-                .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-                .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             ],
         ),
         .target(
@@ -84,8 +74,7 @@ let package = Package(
         .testTarget(
             name: "TokenizerTests",
             dependencies: [
-                .target(name: "TokenizerMacros"),
-                .target(name: "Tokenizer"),
+                .target(name: "Tokenizer")
             ],
             exclude: [
                 "Resources/html5lib-tests/encoding",
