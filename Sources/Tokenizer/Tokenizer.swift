@@ -135,11 +135,17 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "&", "<", "\0"]) {
             case .known("&"): self.consumeCharRef(input: &input)
-            case .known("<"): #go(to: .tagOpen)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\0")
-            case nil: #go(emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("<"):
+                self.go(to: .tagOpen)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\0")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -148,11 +154,17 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "&", "<", "\0"]) {
             case .known("&"): self.consumeCharRef(input: &input)
-            case .known("<"): #go(to: .rcdataLessThanSign)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("<"):
+                self.go(to: .rcdataLessThanSign)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -160,11 +172,17 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func rawtext(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "<", "\0"]) {
-            case .known("<"): #go(to: .rawtextLessThanSign)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("<"):
+                self.go(to: .rawtextLessThanSign)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -172,11 +190,17 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptData(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "<", "\0"]) {
-            case .known("<"): #go(to: .scriptDataLessThanSign)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("<"):
+                self.go(to: .scriptDataLessThanSign)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -184,10 +208,14 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func plaintext(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "\0"]) {
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -195,14 +223,33 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func tagOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "!": #go(to: .markupDeclarationOpen)
-            case "/": #go(to: .endTagOpen)
-            case "?": #go(error: .unexpectedQuestionMark, createComment: "?", to: .bogusComment)
-            case nil: #go(error: .eofBeforeTagName, emit: "<", .eof)
+            case "!":
+                self.go(to: .markupDeclarationOpen)
+                return .continue
+            case "/":
+                self.go(to: .endTagOpen)
+                return .continue
+            case "?":
+                self.emitError(.unexpectedQuestionMark)
+                self.createComment(with: "?")
+                self.go(to: .bogusComment)
+                return .continue
+            case nil:
+                self.emitError(.eofBeforeTagName)
+                self.emit("<")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createStartTag: cl, to: .tagName)
-                case nil: #go(error: .invalidFirstChar, emit: "<", reconsume: c, in: .data)
+                case let cl?:
+                    self.createStartTag(with: cl)
+                    self.go(to: .tagName)
+                    return .continue
+                case nil:
+                    self.emitError(.invalidFirstChar)
+                    self.emit("<")
+                    self.go(reconsume: c, in: .data)
+                    return .continue
                 }
             }
         } while true
@@ -211,13 +258,33 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func endTagOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(error: .missingEndTagName, to: .data)
-            case "\0": #go(error: .invalidFirstChar, .unexpectedNull, createComment: "\u{FFFD}", to: .bogusComment)
-            case nil: #go(error: .eofBeforeTagName, emit: "<", "/", .eof)
+            case ">":
+                self.emitError(.missingEndTagName)
+                self.go(to: .data)
+                return .continue
+            case "\0":
+                self.emitError(.invalidFirstChar)
+                self.emitError(.unexpectedNull)
+                self.createComment(with: "\u{FFFD}")
+                self.go(to: .bogusComment)
+                return .continue
+            case nil:
+                self.emitError(.eofBeforeTagName)
+                self.emit("<")
+                self.emit("/")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createEndTag: cl, to: .tagName)
-                case nil: #go(error: .invalidFirstChar, createComment: c, to: .bogusComment)
+                case let cl?:
+                    self.createEndTag(with: cl)
+                    self.go(to: .tagName)
+                    return .continue
+                case nil:
+                    self.emitError(.invalidFirstChar)
+                    self.createComment(with: c)
+                    self.go(to: .bogusComment)
+                    return .continue
                 }
             }
         } while true
@@ -226,12 +293,24 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func tagName(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-            case "/": #go(to: .selfClosingStartTag)
-            case ">": #go(emitTag: .data)
-            case "\0": #go(error: .unexpectedNull, appendTagName: "\u{FFFD}")
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(appendTagName: lowerASCII(c))
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case "/":
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case ">":
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendTagName("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendTagName(lowerASCII(c))
             }
         } while true
     }
@@ -239,9 +318,18 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func rcdataLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "/": #go(clearTemp: .rcdataEndTagOpen)
-            case nil: #go(emit: "<", .eof)
-            case let c?: #go(emit: "<", reconsume: c, in: .rcdata)
+            case "/":
+                self.clearTempBuffer()
+                self.go(to: .rcdataEndTagOpen)
+                return .continue
+            case nil:
+                self.emit("<")
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit("<")
+                self.go(reconsume: c, in: .rcdata)
+                return .continue
             }
         } while true
     }
@@ -251,10 +339,22 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
             switch self.getChar(from: &input) {
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createEndTag: cl, appendTemp: c, to: .rcdataEndTagName)
-                case nil: #go(emit: "<", "/", reconsume: c, in: .rcdata)
+                case let cl?:
+                    self.createEndTag(with: cl)
+                    self.appendTempBuffer(c)
+                    self.go(to: .rcdataEndTagName)
+                    return .continue
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.go(reconsume: c, in: .rcdata)
+                    return .continue
                 }
-            case nil: #go(emit: "<", "/", .eof)
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitEOF()
+                return .suspend
             }
         } while true
     }
@@ -264,19 +364,38 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
             let c = self.getChar(from: &input)
             if case .end = self.currentTagKind, self.currentTagName == self.lastStartTagName {
                 switch c {
-                case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-                case "/": #go(to: .selfClosingStartTag)
-                case ">": #go(emitTag: .data)
+                case "\t", "\n", "\u{0C}", " ":
+                    self.go(to: .beforeAttributeName)
+                    return .continue
+                case "/":
+                    self.go(to: .selfClosingStartTag)
+                    return .continue
+                case ">":
+                    self.go(to: .data)
+                    self.emitTag()
+                    return .continue
                 case _: break
                 }
             }
             switch c {
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTagName: cl, appendTemp: c)
-                case nil: #go(emit: "<", "/", emitTempAndReconsume: c, in: .rcdata)
+                case let cl?:
+                    self.appendTagName(cl)
+                    self.appendTempBuffer(c)
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emitTempBuffer()
+                    self.go(reconsume: c, in: .rcdata)
+                    return .continue
                 }
-            case nil: #go(emit: "<", "/", emitTempAndEmit: .eof)
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitTempBuffer()
+                self.emitEOF()
+                return .suspend
             }
         } while true
     }
@@ -284,11 +403,29 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func rawtextLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "/": #go(clearTemp: .rawtextEndTagOpen)
-            case "<": #go(emit: "<", to: .rawtextLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", "\u{FFFD}", to: .rawtext)
-            case nil: #go(emit: "<", .eof)
-            case let c?: #go(emit: "<", c, to: .rawtext)
+            case "/":
+                self.clearTempBuffer()
+                self.go(to: .rawtextEndTagOpen)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .rawtextLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit("\u{FFFD}")
+                self.go(to: .rawtext)
+                return .continue
+            case nil:
+                self.emit("<")
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit("<")
+                self.emit(c)
+                self.go(to: .rawtext)
+                return .continue
             }
         } while true
     }
@@ -296,13 +433,36 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func rawtextEndTagOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "<": #go(emit: "<", "/", to: .rawtextLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", "/", "\u{FFFD}", to: .rawtext)
-            case nil: #go(emit: "<", "/", .eof)
+            case "<":
+                self.emit("<")
+                self.emit("/")
+                self.go(to: .rawtextLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit("/")
+                self.emit("\u{FFFD}")
+                self.go(to: .rawtext)
+                return .continue
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createEndTag: cl, appendTemp: c, to: .rawtextEndTagName)
-                case nil: #go(emit: "<", "/", c, to: .rawtext)
+                case let cl?:
+                    self.createEndTag(with: cl)
+                    self.appendTempBuffer(c)
+                    self.go(to: .rawtextEndTagName)
+                    return .continue
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emit(c)
+                    self.go(to: .rawtext)
+                    return .continue
                 }
             }
         } while true
@@ -313,19 +473,38 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
             let c = self.getChar(from: &input)
             if case .end = self.currentTagKind, self.currentTagName == self.lastStartTagName {
                 switch c {
-                case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-                case "/": #go(to: .selfClosingStartTag)
-                case ">": #go(emitTag: .data)
+                case "\t", "\n", "\u{0C}", " ":
+                    self.go(to: .beforeAttributeName)
+                    return .continue
+                case "/":
+                    self.go(to: .selfClosingStartTag)
+                    return .continue
+                case ">":
+                    self.go(to: .data)
+                    self.emitTag()
+                    return .continue
                 case _: break
                 }
             }
             switch c {
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTagName: cl, appendTemp: c)
-                case nil: #go(emit: "<", "/", emitTempAndReconsume: c, in: .rawtext)
+                case let cl?:
+                    self.appendTagName(cl)
+                    self.appendTempBuffer(c)
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emitTempBuffer()
+                    self.go(reconsume: c, in: .rawtext)
+                    return .continue
                 }
-            case nil: #go(emit: "<", "/", emitTempAndEmit: .eof)
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitTempBuffer()
+                self.emitEOF()
+                return .suspend
             }
         } while true
     }
@@ -333,12 +512,34 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "/": #go(clearTemp: .scriptDataEndTagOpen)
-            case "!": #go(emit: "<", "!", to: .scriptDataEscapeStart)
-            case "<": #go(emit: "<", to: .scriptDataLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", "\u{FFFD}", to: .scriptData)
-            case nil: #go(emit: "<", .eof)
-            case let c?: #go(emit: "<", c, to: .scriptData)
+            case "/":
+                self.clearTempBuffer()
+                self.go(to: .scriptDataEndTagOpen)
+                return .continue
+            case "!":
+                self.emit("<")
+                self.emit("!")
+                self.go(to: .scriptDataEscapeStart)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptData)
+                return .continue
+            case nil:
+                self.emit("<")
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit("<")
+                self.emit(c)
+                self.go(to: .scriptData)
+                return .continue
             }
         } while true
     }
@@ -346,13 +547,36 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEndTagOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "<": #go(emit: "<", "/", to: .scriptDataLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", ",", "\u{FFFD}", to: .scriptData)
-            case nil: #go(emit: "<", "/", .eof)
+            case "<":
+                self.emit("<")
+                self.emit("/")
+                self.go(to: .scriptDataLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit(",")
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptData)
+                return .continue
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createEndTag: cl, appendTemp: c, to: .scriptDataEndTagName)
-                case nil: #go(emit: "<", "/", c, to: .scriptData)
+                case let cl?:
+                    self.createEndTag(with: cl)
+                    self.appendTempBuffer(c)
+                    self.go(to: .scriptDataEndTagName)
+                    return .continue
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emit(c)
+                    self.go(to: .scriptData)
+                    return .continue
                 }
             }
         } while true
@@ -363,19 +587,38 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
             let c = self.getChar(from: &input)
             if case .end = self.currentTagKind, self.currentTagName == self.lastStartTagName {
                 switch c {
-                case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-                case "/": #go(to: .selfClosingStartTag)
-                case ">": #go(emitTag: .data)
+                case "\t", "\n", "\u{0C}", " ":
+                    self.go(to: .beforeAttributeName)
+                    return .continue
+                case "/":
+                    self.go(to: .selfClosingStartTag)
+                    return .continue
+                case ">":
+                    self.go(to: .data)
+                    self.emitTag()
+                    return .continue
                 case _: break
                 }
             }
             switch c {
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTagName: cl, appendTemp: c)
-                case nil: #go(emit: "<", "/", emitTempAndReconsume: c, in: .scriptData)
+                case let cl?:
+                    self.appendTagName(cl)
+                    self.appendTempBuffer(c)
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emitTempBuffer()
+                    self.go(reconsume: c, in: .scriptData)
+                    return .continue
                 }
-            case nil: #go(emit: "<", "/", emitTempAndEmit: .eof)
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitTempBuffer()
+                self.emitEOF()
+                return .suspend
             }
         } while true
     }
@@ -383,11 +626,20 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapeStart(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-", to: .scriptDataEscapeStartDash)
-            case "<": #go(to: .scriptDataLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case let c?: #go(emit: c)
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataEscapeStartDash)
+                return .continue
+            case "<":
+                self.go(to: .scriptDataLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case let c?: self.emit(c)
             }
         } while true
     }
@@ -395,11 +647,20 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapeStartDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-", to: .scriptDataEscapedDashDash)
-            case "<": #go(to: .scriptDataLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(emit: .eof)
-            case let c?: #go(emit: c)
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDashDash)
+                return .continue
+            case "<":
+                self.go(to: .scriptDataLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitEOF()
+                return .suspend
+            case let c?: self.emit(c)
             }
         } while true
     }
@@ -407,12 +668,22 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscaped(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "-", "<", "\0"]) {
-            case .known("-"): #go(emit: "-", to: .scriptDataEscapedDash)
-            case .known("<"): #go(to: .scriptDataEscapedLessThanSign)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("-"):
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDash)
+                return .continue
+            case .known("<"):
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -420,11 +691,26 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapedDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-", to: .scriptDataEscapedDashDash)
-            case "<": #go(to: .scriptDataEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case let c?: #go(emit: c, to: .scriptDataEscaped)
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDashDash)
+                return .continue
+            case "<":
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit(c)
+                self.go(to: .scriptDataEscaped)
+                return .continue
             }
         } while true
     }
@@ -432,12 +718,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapedDashDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-")
-            case "<": #go(to: .scriptDataEscapedLessThanSign)
-            case ">": #go(emit: ">", to: .scriptData)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case let c?: #go(emit: c, to: .scriptDataEscaped)
+            case "-": self.emit("-")
+            case "<":
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case ">":
+                self.emit(">")
+                self.go(to: .scriptData)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit(c)
+                self.go(to: .scriptDataEscaped)
+                return .continue
             }
         } while true
     }
@@ -445,15 +746,43 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapedLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "/": #go(clearTemp: .scriptDataEscapedEndTagOpen)
-            case "-": #go(emit: "<", "-", to: .scriptDataEscapedDash)
-            case "<": #go(emit: "<", to: .scriptDataEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", "\u{FFFD}", to: .scriptDataEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: "<", .eof)
+            case "/":
+                self.clearTempBuffer()
+                self.go(to: .scriptDataEscapedEndTagOpen)
+                return .continue
+            case "-":
+                self.emit("<")
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDash)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emit("<")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createTemp: cl, emit: "<", c, to: .scriptDataDoubleEscapeStart)
-                case nil: #go(emit: "<", c, to: .scriptDataEscaped)
+                case let cl?:
+                    self.createTempBuffer(with: cl)
+                    self.emit("<")
+                    self.emit(c)
+                    self.go(to: .scriptDataDoubleEscapeStart)
+                    return .continue
+                case nil:
+                    self.emit("<")
+                    self.emit(c)
+                    self.go(to: .scriptDataEscaped)
+                    return .continue
                 }
             }
         } while true
@@ -462,14 +791,43 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataEscapedEndTagOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "<", "/", "-", to: .scriptDataEscapedDash)
-            case "<": #go(emit: "<", "/", to: .scriptDataEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "<", "/", "\u{FFFD}", to: .scriptDataEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: "<", "/", .eof)
+            case "-":
+                self.emit("<")
+                self.emit("/")
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDash)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.emit("/")
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("<")
+                self.emit("/")
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emit("<")
+                self.emit("/")
+                self.emitEOF()
+                return .suspend
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(createEndTag: cl, appendTemp: c, to: .scriptDataEscapedEndTagName)
-                case nil: #go(emit: "<", "/", c, to: .scriptDataEscaped)
+                case let cl?:
+                    self.createEndTag(with: cl)
+                    self.appendTempBuffer(c)
+                    self.go(to: .scriptDataEscapedEndTagName)
+                    return .continue
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emit(c)
+                    self.go(to: .scriptDataEscaped)
+                    return .continue
                 }
             }
         } while true
@@ -480,40 +838,80 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
             let c = self.getChar(from: &input)
             if case .end = self.currentTagKind, self.currentTagName == self.lastStartTagName {
                 switch c {
-                case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-                case "/": #go(to: .selfClosingStartTag)
-                case ">": #go(emitTag: .data)
+                case "\t", "\n", "\u{0C}", " ":
+                    self.go(to: .beforeAttributeName)
+                    return .continue
+                case "/":
+                    self.go(to: .selfClosingStartTag)
+                    return .continue
+                case ">":
+                    self.go(to: .data)
+                    self.emitTag()
+                    return .continue
                 case _: break
                 }
             }
             switch c {
             case let c?:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTagName: cl, appendTemp: c)
-                case nil: #go(emit: "<", "/", emitTempAndReconsume: c, in: .scriptDataEscaped)
+                case let cl?:
+                    self.appendTagName(cl)
+                    self.appendTempBuffer(c)
+                case nil:
+                    self.emit("<")
+                    self.emit("/")
+                    self.emitTempBuffer()
+                    self.go(reconsume: c, in: .scriptDataEscaped)
+                    return .continue
                 }
-            case nil: #go(emit: "<", "/", emitTempAndEmit: .eof)
+            case nil:
+                self.emit("<")
+                self.emit("/")
+                self.emitTempBuffer()
+                self.emitEOF()
+                return .suspend
             }
         } while true
     }
 
     private mutating func scriptDataDoubleEscapeStart(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
-            guard let c = self.getChar(from: &input) else { #go(error: .eofInScriptComment, emit: .eof) }
+            guard let c = self.getChar(from: &input) else {
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            }
             switch c {
             case "\t", "\n", "\u{0C}", " ", "/", ">":
-                if self.tempBuffer == "script" {
-                    #go(emit: c, to: .scriptDataDoubleEscaped)
-                } else {
-                    #go(emit: c, to: .scriptDataEscaped)
+                guard self.tempBuffer == "script" else {
+                    self.emit(c)
+                    self.go(to: .scriptDataEscaped)
+                    return .continue
                 }
-            case "-": #go(emit: "-", to: .scriptDataEscapedDash)
-            case "<": #go(to: .scriptDataEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataEscaped)
+                self.emit(c)
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataEscapedDash)
+                return .continue
+            case "<":
+                self.go(to: .scriptDataEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataEscaped)
+                return .continue
             case let c:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTemp: cl, emit: c)
-                case nil: #go(emit: c, to: .scriptDataEscaped)
+                case let cl?:
+                    self.appendTempBuffer(cl)
+                    self.emit(c)
+                case nil:
+                    self.emit(c)
+                    self.go(to: .scriptDataEscaped)
+                    return .continue
                 }
             }
         } while true
@@ -522,12 +920,23 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataDoubleEscaped(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "-", "<", "\0"]) {
-            case .known("-"): #go(emit: "-", to: .scriptDataDoubleEscapedDash)
-            case .known("<"): #go(emit: "<", to: .scriptDataDoubleEscapedLessThanSign)
-            case .known("\0"): #go(error: .unexpectedNull, emit: "\u{FFFD}")
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case .known(let c): #go(emit: c)
-            case .others(let s): #go(emit: s)
+            case .known("-"):
+                self.emit("-")
+                self.go(to: .scriptDataDoubleEscapedDash)
+                return .continue
+            case .known("<"):
+                self.emit("<")
+                self.go(to: .scriptDataDoubleEscapedLessThanSign)
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.emit(c)
+            case .others(let s): self.emit(s)
             }
         } while true
     }
@@ -535,11 +944,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataDoubleEscapedDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-", to: .scriptDataDoubleEscapedDashDash)
-            case "<": #go(emit: "<", to: .scriptDataDoubleEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataDoubleEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case let c?: #go(emit: c, to: .scriptDataDoubleEscaped)
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataDoubleEscapedDashDash)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataDoubleEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit(c)
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
             }
         } while true
     }
@@ -547,12 +972,28 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataDoubleEscapedDashDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(emit: "-")
-            case "<": #go(emit: "<", to: .scriptDataDoubleEscapedLessThanSign)
-            case ">": #go(emit: ">", to: .scriptData)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataDoubleEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case let c?: #go(emit: c, to: .scriptDataDoubleEscaped)
+            case "-": self.emit("-")
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataDoubleEscapedLessThanSign)
+                return .continue
+            case ">":
+                self.emit(">")
+                self.go(to: .scriptData)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit(c)
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
             }
         } while true
     }
@@ -560,33 +1001,75 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func scriptDataDoubleEscapedLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "/": #go(emit: "/", clearTemp: .scriptDataDoubleEscapeEnd)
-            case "-": #go(emit: "-", to: .scriptDataDoubleEscapedDash)
-            case "<": #go(emit: "<", to: .scriptDataDoubleEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataDoubleEscaped)
-            case nil: #go(error: .eofInScriptComment, emit: .eof)
-            case let c?: #go(emit: c, to: .scriptDataDoubleEscaped)
+            case "/":
+                self.emit("/")
+                self.clearTempBuffer()
+                self.go(to: .scriptDataDoubleEscapeEnd)
+                return .continue
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataDoubleEscapedDash)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataDoubleEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
+            case nil:
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit(c)
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
             }
         } while true
     }
 
     private mutating func scriptDataDoubleEscapeEnd(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
-            guard let c = self.getChar(from: &input) else { #go(error: .eofInScriptComment, emit: .eof) }
+            guard let c = self.getChar(from: &input) else {
+                self.emitError(.eofInScriptComment)
+                self.emitEOF()
+                return .suspend
+            }
             switch c {
             case "\t", "\n", "\u{0C}", " ", "/", ">":
-                if self.tempBuffer == "script" {
-                    #go(emit: c, to: .scriptDataEscaped)
-                } else {
-                    #go(emit: c, to: .scriptDataDoubleEscaped)
+                guard self.tempBuffer == "script" else {
+                    self.emit(c)
+                    self.go(to: .scriptDataDoubleEscaped)
+                    return .continue
                 }
-            case "-": #go(emit: "-", to: .scriptDataDoubleEscapedDash)
-            case "<": #go(emit: "<", to: .scriptDataDoubleEscapedLessThanSign)
-            case "\0": #go(error: .unexpectedNull, emit: "\u{FFFD}", to: .scriptDataDoubleEscaped)
+                self.emit(c)
+                self.go(to: .scriptDataEscaped)
+                return .continue
+            case "-":
+                self.emit("-")
+                self.go(to: .scriptDataDoubleEscapedDash)
+                return .continue
+            case "<":
+                self.emit("<")
+                self.go(to: .scriptDataDoubleEscapedLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.emit("\u{FFFD}")
+                self.go(to: .scriptDataDoubleEscaped)
+                return .continue
             case let c:
                 switch lowerASCIIOrNil(c) {
-                case let cl?: #go(appendTemp: cl, emit: c)
-                case nil: #go(emit: c, to: .scriptDataDoubleEscaped)
+                case let cl?:
+                    self.appendTempBuffer(cl)
+                    self.emit(c)
+                case nil:
+                    self.emit(c)
+                    self.go(to: .scriptDataDoubleEscaped)
+                    return .continue
                 }
             }
         } while true
@@ -596,15 +1079,46 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "/": #go(to: .selfClosingStartTag)
-            case ">": #go(emitTag: .data)
-            case "=": #go(error: .unexpectedEqualsSign, createAttr: "=", to: .attributeName)
-            case "\0": #go(error: .unexpectedNull, createAttr: "\u{FFFD}", to: .attributeName)
-            case "\"": #go(error: .unexpectedCharInAttrName, createAttr: "\"", to: .attributeName)
-            case "'": #go(error: .unexpectedCharInAttrName, createAttr: "'", to: .attributeName)
-            case "<": #go(error: .unexpectedCharInAttrName, createAttr: "<", to: .attributeName)
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(createAttr: lowerASCII(c), to: .attributeName)
+            case "/":
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case ">":
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case "=":
+                self.emitError(.unexpectedEqualsSign)
+                self.createAttr(with: "=")
+                self.go(to: .attributeName)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.createAttr(with: "\u{FFFD}")
+                self.go(to: .attributeName)
+                return .continue
+            case "\"":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "\"")
+                self.go(to: .attributeName)
+                return .continue
+            case "'":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "'")
+                self.go(to: .attributeName)
+                return .continue
+            case "<":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "<")
+                self.go(to: .attributeName)
+                return .continue
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.createAttr(with: lowerASCII(c))
+                self.go(to: .attributeName)
+                return .continue
             }
         } while true
     }
@@ -612,16 +1126,36 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func attributeName(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .afterAttributeName)
-            case "/": #go(to: .selfClosingStartTag)
-            case ">": #go(emitTag: .data)
-            case "=": #go(to: .beforeAttributeValue)
-            case "\0": #go(error: .unexpectedNull, appendAttrName: "\u{FFFD}")
-            case "\"": #go(error: .unexpectedCharInAttrName, appendAttrName: "\"")
-            case "'": #go(error: .unexpectedCharInAttrName, appendAttrName: "'")
-            case "<": #go(error: .unexpectedCharInAttrName, appendAttrName: "<")
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(appendAttrName: lowerASCII(c))
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .afterAttributeName)
+                return .continue
+            case "/":
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case ">":
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case "=":
+                self.go(to: .beforeAttributeValue)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendAttrName("\u{FFFD}")
+            case "\"":
+                self.emitError(.unexpectedCharInAttrName)
+                self.appendAttrName("\"")
+            case "'":
+                self.emitError(.unexpectedCharInAttrName)
+                self.appendAttrName("'")
+            case "<":
+                self.emitError(.unexpectedCharInAttrName)
+                self.appendAttrName("<")
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendAttrName(lowerASCII(c))
             }
         } while true
     }
@@ -630,15 +1164,44 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "/": #go(to: .selfClosingStartTag)
-            case ">": #go(emitTag: .data)
-            case "=": #go(to: .beforeAttributeValue)
-            case "\0": #go(error: .unexpectedNull, createAttr: "\u{FFFD}", to: .attributeName)
-            case "\"": #go(error: .unexpectedCharInAttrName, createAttr: "\"", to: .attributeName)
-            case "'": #go(error: .unexpectedCharInAttrName, createAttr: "'", to: .attributeName)
-            case "<": #go(error: .unexpectedCharInAttrName, createAttr: "<", to: .attributeName)
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(createAttr: lowerASCII(c), to: .attributeName)
+            case "/":
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case ">":
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case "=":
+                self.go(to: .beforeAttributeValue)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.createAttr(with: "\u{FFFD}")
+                self.go(to: .attributeName)
+                return .continue
+            case "\"":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "\"")
+                self.go(to: .attributeName)
+                return .continue
+            case "'":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "'")
+                self.go(to: .attributeName)
+                return .continue
+            case "<":
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "<")
+                self.go(to: .attributeName)
+                return .continue
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.createAttr(with: lowerASCII(c))
+                self.go(to: .attributeName)
+                return .continue
             }
         } while true
     }
@@ -647,11 +1210,24 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "\"": #go(to: .attributeValueDoubleQuoted)
-            case "'": #go(to: .attributeValueSingleQuoted)
-            case ">": #go(error: .missingAttrValue, emitTag: .data)
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(reconsume: c, in: .attributeValueUnquoted)
+            case "\"":
+                self.go(to: .attributeValueDoubleQuoted)
+                return .continue
+            case "'":
+                self.go(to: .attributeValueSingleQuoted)
+                return .continue
+            case ">":
+                self.emitError(.missingAttrValue)
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.go(reconsume: c, in: .attributeValueUnquoted)
+                return .continue
             }
         } while true
     }
@@ -659,12 +1235,19 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func attributeValueDoubleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "\"", "&", "\0"]) {
-            case .known("\""): #go(to: .afterAttributeValueQuoted)
+            case .known("\""):
+                self.go(to: .afterAttributeValueQuoted)
+                return .continue
             case .known("&"): self.consumeCharRefInAttr(input: &input)
-            case .known("\0"): #go(error: .unexpectedNull, appendAttrValue: "\u{FFFD}")
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case .known(let c): #go(appendAttrValue: c)
-            case .others(let s): #go(appendAttrValue: s)
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.appendAttrValue("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.appendAttrValue(c)
+            case .others(let s): self.appendAttrValue(s)
             }
         } while true
     }
@@ -672,12 +1255,19 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func attributeValueSingleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.pop(from: &input, except: ["\r", "\n", "'", "&", "\0"]) {
-            case .known("'"): #go(to: .afterAttributeValueQuoted)
+            case .known("'"):
+                self.go(to: .afterAttributeValueQuoted)
+                return .continue
             case .known("&"): self.consumeCharRefInAttr(input: &input)
-            case .known("\0"): #go(error: .unexpectedNull, appendAttrValue: "\u{FFFD}")
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case .known(let c): #go(appendAttrValue: c)
-            case .others(let s): #go(appendAttrValue: s)
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.appendAttrValue("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case .known(let c): self.appendAttrValue(c)
+            case .others(let s): self.appendAttrValue(s)
             }
         } while true
     }
@@ -688,21 +1278,47 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
                 from: &input,
                 except: ["\r", "\n", "\t", "\u{0C}", " ", "&", ">", "\0", "\"", "'", "<", "=", "`"],
             ) {
-            case .known("\t"): #go(to: .beforeAttributeName)
-            case .known("\n"): #go(to: .beforeAttributeName)
-            case .known("\u{0C}"): #go(to: .beforeAttributeName)
-            case .known(" "): #go(to: .beforeAttributeName)
+            case .known("\t"):
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case .known("\n"):
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case .known("\u{0C}"):
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case .known(" "):
+                self.go(to: .beforeAttributeName)
+                return .continue
             case .known("&"): self.consumeCharRefInAttr(input: &input)
-            case .known(">"): #go(emitTag: .data)
-            case .known("\0"): #go(error: .unexpectedNull, appendAttrValue: "\u{FFFD}")
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case .known("\""): #go(error: .unexpectedCharInUnquotedAttrValue, appendAttrValue: "\"")
-            case .known("'"): #go(error: .unexpectedCharInUnquotedAttrValue, appendAttrValue: "'")
-            case .known("<"): #go(error: .unexpectedCharInUnquotedAttrValue, appendAttrValue: "<")
-            case .known("="): #go(error: .unexpectedCharInUnquotedAttrValue, appendAttrValue: "=")
-            case .known("`"): #go(error: .unexpectedCharInUnquotedAttrValue, appendAttrValue: "`")
-            case .known(let c): #go(appendAttrValue: c)
-            case .others(let s): #go(appendAttrValue: s)
+            case .known(">"):
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case .known("\0"):
+                self.emitError(.unexpectedNull)
+                self.appendAttrValue("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case .known("\""):
+                self.emitError(.unexpectedCharInUnquotedAttrValue)
+                self.appendAttrValue("\"")
+            case .known("'"):
+                self.emitError(.unexpectedCharInUnquotedAttrValue)
+                self.appendAttrValue("'")
+            case .known("<"):
+                self.emitError(.unexpectedCharInUnquotedAttrValue)
+                self.appendAttrValue("<")
+            case .known("="):
+                self.emitError(.unexpectedCharInUnquotedAttrValue)
+                self.appendAttrValue("=")
+            case .known("`"):
+                self.emitError(.unexpectedCharInUnquotedAttrValue)
+                self.appendAttrValue("`")
+            case .known(let c): self.appendAttrValue(c)
+            case .others(let s): self.appendAttrValue(s)
             }
         } while true
     }
@@ -710,20 +1326,55 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func afterAttributeValueQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .beforeAttributeName)
-            case "/": #go(to: .selfClosingStartTag)
-            case ">": #go(emitTag: .data)
-            case "=": #go(error: .missingSpaceBetweenAttrs, .unexpectedEqualsSign, createAttr: "=", to: .attributeName)
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case "/":
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case ">":
+                self.go(to: .data)
+                self.emitTag()
+                return .continue
+            case "=":
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.emitError(.unexpectedEqualsSign)
+                self.createAttr(with: "=")
+                self.go(to: .attributeName)
+                return .continue
             case "\0":
-                #go(error: .missingSpaceBetweenAttrs, .unexpectedNull, createAttr: "\u{FFFD}", to: .attributeName)
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.emitError(.unexpectedNull)
+                self.createAttr(with: "\u{FFFD}")
+                self.go(to: .attributeName)
+                return .continue
             case "\"":
-                #go(error: .missingSpaceBetweenAttrs, .unexpectedCharInAttrName, createAttr: "\"", to: .attributeName)
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "\"")
+                self.go(to: .attributeName)
+                return .continue
             case "'":
-                #go(error: .missingSpaceBetweenAttrs, .unexpectedCharInAttrName, createAttr: "'", to: .attributeName)
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "'")
+                self.go(to: .attributeName)
+                return .continue
             case "<":
-                #go(error: .missingSpaceBetweenAttrs, .unexpectedCharInAttrName, createAttr: "<", to: .attributeName)
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(error: .missingSpaceBetweenAttrs, createAttr: lowerASCII(c), to: .attributeName)
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "<")
+                self.go(to: .attributeName)
+                return .continue
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emitError(.missingSpaceBetweenAttrs)
+                self.createAttr(with: lowerASCII(c))
+                self.go(to: .attributeName)
+                return .continue
             }
         } while true
     }
@@ -731,16 +1382,57 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func selfClosingStartTag(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(emitSelfClosingTag: .data)
-            case "\t", "\n", "\u{0C}", " ": #go(error: .unexpectedSolidus, to: .beforeAttributeName)
-            case "/": #go(error: .unexpectedSolidus, to: .selfClosingStartTag)
-            case "=": #go(error: .unexpectedSolidus, .unexpectedEqualsSign, createAttr: "=", to: .attributeName)
-            case "\0": #go(error: .unexpectedSolidus, .unexpectedNull, createAttr: "\u{FFFD}", to: .attributeName)
-            case "\"": #go(error: .unexpectedSolidus, .unexpectedCharInAttrName, createAttr: "\"", to: .attributeName)
-            case "'": #go(error: .unexpectedSolidus, .unexpectedCharInAttrName, createAttr: "'", to: .attributeName)
-            case "<": #go(error: .unexpectedSolidus, .unexpectedCharInAttrName, createAttr: "<", to: .attributeName)
-            case nil: #go(error: .eofInTag, emit: .eof)
-            case let c?: #go(error: .unexpectedSolidus, createAttr: lowerASCII(c), to: .attributeName)
+            case ">":
+                self.go(to: .data)
+                self.emitTag(selfClosing: true)
+                return .continue
+            case "\t", "\n", "\u{0C}", " ":
+                self.emitError(.unexpectedSolidus)
+                self.go(to: .beforeAttributeName)
+                return .continue
+            case "/":
+                self.emitError(.unexpectedSolidus)
+                self.go(to: .selfClosingStartTag)
+                return .continue
+            case "=":
+                self.emitError(.unexpectedSolidus)
+                self.emitError(.unexpectedEqualsSign)
+                self.createAttr(with: "=")
+                self.go(to: .attributeName)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedSolidus)
+                self.emitError(.unexpectedNull)
+                self.createAttr(with: "\u{FFFD}")
+                self.go(to: .attributeName)
+                return .continue
+            case "\"":
+                self.emitError(.unexpectedSolidus)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "\"")
+                self.go(to: .attributeName)
+                return .continue
+            case "'":
+                self.emitError(.unexpectedSolidus)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "'")
+                self.go(to: .attributeName)
+                return .continue
+            case "<":
+                self.emitError(.unexpectedSolidus)
+                self.emitError(.unexpectedCharInAttrName)
+                self.createAttr(with: "<")
+                self.go(to: .attributeName)
+                return .continue
+            case nil:
+                self.emitError(.eofInTag)
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emitError(.unexpectedSolidus)
+                self.createAttr(with: lowerASCII(c))
+                self.go(to: .attributeName)
+                return .continue
             }
         } while true
     }
@@ -748,10 +1440,18 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func bogusComment(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(emitComment: .data)
-            case "\0": #go(error: .unexpectedNull, appendComment: "\u{FFFD}")
-            case nil: #goEmitCommentAndEOF
-            case let c?: #go(appendComment: c)
+            case ">":
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("\u{FFFD}")
+            case nil:
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendComment(c)
             }
         } while true
     }
@@ -759,18 +1459,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func markupDeclarationOpen(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             if self.startsExact(&input, with: "--") == true {
-                #go(clearComment: .commentStart)
+                self.clearComment()
+                self.go(to: .commentStart)
+                return .continue
             } else if self.starts(&input, with: "doctype") == true {
-                #go(to: .doctype)
+                self.go(to: .doctype)
+                return .continue
             } else if self.startsExact(&input, with: "[CDATA[") == true {
-                if false {
-                    // TODO: If there is an adjusted current node and it is not an element in the HTML namespace, then switch to the CDATA section state.
-                    #go(to: .cdataSection)
-                } else {
-                    #go(error: .cdataInHTML, createComment: "[CDATA[", to: .bogusComment)
+                guard false else {
+                    self.emitError(.cdataInHTML)
+                    self.createComment(with: "[CDATA[")
+                    self.go(to: .bogusComment)
+                    return .continue
                 }
+                // TODO: If there is an adjusted current node and it is not an element in the HTML namespace, then switch to the CDATA section state.
+                self.go(to: .cdataSection)
+                return .continue
             } else {
-                #go(error: .incorrectlyOpenedComment, clearComment: .bogusComment)
+                self.emitError(.incorrectlyOpenedComment)
+                self.clearComment()
+                self.go(to: .bogusComment)
+                return .continue
             }
         } while true
     }
@@ -778,12 +1487,32 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentStart(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(to: .commentStartDash)
-            case ">": #go(error: .abruptClosingComment, emitComment: .data)
-            case "<": #go(appendComment: "<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: c, to: .comment)
+            case "-":
+                self.go(to: .commentStartDash)
+                return .continue
+            case ">":
+                self.emitError(.abruptClosingComment)
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "<":
+                self.appendComment("<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment(c)
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -791,12 +1520,32 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentStartDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(to: .commentEnd)
-            case ">": #go(error: .abruptClosingComment, emitComment: .data)
-            case "<": #go(appendComment: "-<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "-\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: "-\(c)", to: .comment)
+            case "-":
+                self.go(to: .commentEnd)
+                return .continue
+            case ">":
+                self.emitError(.abruptClosingComment)
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "<":
+                self.appendComment("-<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("-\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment("-\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -804,11 +1553,22 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func comment(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "<": #go(appendComment: "<", to: .commentLessThanSign)
-            case "-": #go(to: .commentEndDash)
-            case "\0": #go(error: .unexpectedNull, appendComment: "\u{FFFD}")
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: c)
+            case "<":
+                self.appendComment("<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "-":
+                self.go(to: .commentEndDash)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendComment(c)
             }
         } while true
     }
@@ -816,12 +1576,28 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentLessThanSign(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "!": #go(appendComment: "!", to: .commentLessThanSignBang)
-            case "<": #go(appendComment: "<")
-            case "-": #go(to: .commentEndDash)
-            case "\0": #go(error: .unexpectedNull, appendComment: "\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: c, to: .comment)
+            case "!":
+                self.appendComment("!")
+                self.go(to: .commentLessThanSignBang)
+                return .continue
+            case "<": self.appendComment("<")
+            case "-":
+                self.go(to: .commentEndDash)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment(c)
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -829,11 +1605,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentLessThanSignBang(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(to: .commentLessThanSignBangDash)
-            case "<": #go(appendComment: "<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: c, to: .comment)
+            case "-":
+                self.go(to: .commentLessThanSignBangDash)
+                return .continue
+            case "<":
+                self.appendComment("<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment(c)
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -841,11 +1633,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentLessThanSignBangDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(to: .commentLessThanSignBangDashDash)
-            case "<": #go(appendComment: "-<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "-\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: "-\(c)", to: .comment)
+            case "-":
+                self.go(to: .commentLessThanSignBangDashDash)
+                return .continue
+            case "<":
+                self.appendComment("-<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("-\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment("-\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -853,13 +1661,38 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentLessThanSignBangDashDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(emitComment: .data)
-            case "!": #go(error: .nestedComment, to: .commentEndBang)
-            case "-": #go(error: .nestedComment, appendComment: "-")
-            case "<": #go(error: .nestedComment, appendComment: "--<", to: .commentLessThanSign)
-            case "\0": #go(error: .nestedComment, .unexpectedNull, appendComment: "--\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(error: .nestedComment, appendComment: "--\(c)", to: .comment)
+            case ">":
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "!":
+                self.emitError(.nestedComment)
+                self.go(to: .commentEndBang)
+                return .continue
+            case "-":
+                self.emitError(.nestedComment)
+                self.appendComment("-")
+            case "<":
+                self.emitError(.nestedComment)
+                self.appendComment("--<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.nestedComment)
+                self.emitError(.unexpectedNull)
+                self.appendComment("--\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emitError(.nestedComment)
+                self.appendComment("--\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -867,11 +1700,27 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentEndDash(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(to: .commentEnd)
-            case "<": #go(appendComment: "-<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "-\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: "-\(c)", to: .comment)
+            case "-":
+                self.go(to: .commentEnd)
+                return .continue
+            case "<":
+                self.appendComment("-<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("-\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment("-\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -879,13 +1728,32 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentEnd(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(emitComment: .data)
-            case "!": #go(to: .commentEndBang)
-            case "-": #go(appendComment: "-")
-            case "<": #go(appendComment: "--<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "--\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: "--\(c)", to: .comment)
+            case ">":
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "!":
+                self.go(to: .commentEndBang)
+                return .continue
+            case "-": self.appendComment("-")
+            case "<":
+                self.appendComment("--<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("--\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment("--\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -893,12 +1761,33 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func commentEndBang(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "-": #go(appendComment: "--!", to: .commentEndDash)
-            case ">": #go(error: .incorrectlyClosedComment, emitComment: .data)
-            case "<": #go(appendComment: "--!<", to: .commentLessThanSign)
-            case "\0": #go(error: .unexpectedNull, appendComment: "--!\u{FFFD}", to: .comment)
-            case nil: self.emitError(.eofInComment); #goEmitCommentAndEOF
-            case let c?: #go(appendComment: "--!\(c)", to: .comment)
+            case "-":
+                self.appendComment("--!")
+                self.go(to: .commentEndDash)
+                return .continue
+            case ">":
+                self.emitError(.incorrectlyClosedComment)
+                self.emitComment()
+                self.go(to: .data)
+                return .continue
+            case "<":
+                self.appendComment("--!<")
+                self.go(to: .commentLessThanSign)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendComment("--!\u{FFFD}")
+                self.go(to: .comment)
+                return .continue
+            case nil:
+                self.emitError(.eofInComment)
+                self.emitComment()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.appendComment("--!\(c)")
+                self.go(to: .comment)
+                return .continue
             }
         } while true
     }
@@ -906,12 +1795,34 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctype(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .beforeDOCTYPEName)
-            case ">": #go(error: .missingDOCTYPEName, emitNewForceQuirksDOCTYPE: .data)
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .beforeDOCTYPEName)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPEName)
+                self.createDOCTYPE()
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
             case "\0":
-                #go(error: .missingSpaceBeforeDOCTYPEName, .unexpectedNull, createDOCTYPE: "\u{FFFD}", to: .doctypeName)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitNewForceQuirksDOCTYPEAndEOF
-            case let c?: #go(error: .missingSpaceBeforeDOCTYPEName, createDOCTYPE: lowerASCII(c), to: .doctypeName)
+                self.emitError(.missingSpaceBeforeDOCTYPEName)
+                self.emitError(.unexpectedNull)
+                self.createDOCTYPE(with: "\u{FFFD}")
+                self.go(to: .doctypeName)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.createDOCTYPE()
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emitError(.missingSpaceBeforeDOCTYPEName)
+                self.createDOCTYPE(with: lowerASCII(c))
+                self.go(to: .doctypeName)
+                return .continue
             }
         } while true
     }
@@ -920,10 +1831,29 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "\0": #go(error: .unexpectedNull, createDOCTYPE: "\u{FFFD}", to: .doctypeName)
-            case ">": #go(error: .missingDOCTYPEName, emitNewForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitNewForceQuirksDOCTYPEAndEOF
-            case let c?: #go(createDOCTYPE: lowerASCII(c), to: .doctypeName)
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.createDOCTYPE(with: "\u{FFFD}")
+                self.go(to: .doctypeName)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPEName)
+                self.createDOCTYPE()
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.createDOCTYPE()
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.createDOCTYPE(with: lowerASCII(c))
+                self.go(to: .doctypeName)
+                return .continue
             }
         } while true
     }
@@ -931,11 +1861,23 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctypeName(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .afterDOCTYPEName)
-            case ">": #go(emitDOCTYPE: .data)
-            case "\0": #go(error: .unexpectedNull, appendDOCTYPEName: "\u{FFFD}")
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case let c?: #go(appendDOCTYPEName: lowerASCII(c))
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .afterDOCTYPEName)
+                return .continue
+            case ">":
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendDOCTYPEName("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendDOCTYPEName(lowerASCII(c))
             }
         } while true
     }
@@ -943,16 +1885,35 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func afterDOCTYPEName(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             if self.starts(&input, with: "public") == true {
-                #go(to: .afterDOCTYPEPublicKeyword)
+                self.go(to: .afterDOCTYPEPublicKeyword)
+                return .continue
             } else if self.starts(&input, with: "system") == true {
-                #go(to: .afterDOCTYPESystemKeyword)
+                self.go(to: .afterDOCTYPESystemKeyword)
+                return .continue
             } else {
                 switch self.getChar(from: &input) {
                 case "\t", "\n", "\u{0C}", " ": break
-                case ">": #go(emitDOCTYPE: .data)
-                case "\0": #go(error: .invalidCharSequence, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-                case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-                case _: #go(error: .invalidCharSequence, forceQuirks: .bogusDOCTYPE)
+                case ">":
+                    self.emitDOCTYPE()
+                    self.go(to: .data)
+                    return .continue
+                case "\0":
+                    self.emitError(.invalidCharSequence)
+                    self.emitError(.unexpectedNull)
+                    self.forceQuirks()
+                    self.go(to: .bogusDOCTYPE)
+                    return .continue
+                case nil:
+                    self.emitError(.eofInDOCTYPE)
+                    self.forceQuirks()
+                    self.emitDOCTYPE()
+                    self.emitEOF()
+                    return .suspend
+                case _:
+                    self.emitError(.invalidCharSequence)
+                    self.forceQuirks()
+                    self.go(to: .bogusDOCTYPE)
+                    return .continue
                 }
             }
         } while true
@@ -961,13 +1922,42 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func afterDOCTYPEPublicKeyword(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .beforeDOCTYPEPublicID)
-            case "\"": #go(error: .missingSpaceAfterDOCTYPEPublicKeyword, clearPublicID: .doctypePublicIDDoubleQuoted)
-            case "'": #go(error: .missingSpaceAfterDOCTYPEPublicKeyword, clearPublicID: .doctypePublicIDSingleQuoted)
-            case ">": #go(error: .missingDOCTYPEPublicID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPEPublicID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _: #go(error: .missingQuoteBeforeDOCTYPEPublicID, forceQuirks: .bogusDOCTYPE)
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .beforeDOCTYPEPublicID)
+                return .continue
+            case "\"":
+                self.emitError(.missingSpaceAfterDOCTYPEPublicKeyword)
+                self.clearPublicID()
+                self.go(to: .doctypePublicIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.emitError(.missingSpaceAfterDOCTYPEPublicKeyword)
+                self.clearPublicID()
+                self.go(to: .doctypePublicIDSingleQuoted)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPEPublicID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPEPublicID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _:
+                self.emitError(.missingQuoteBeforeDOCTYPEPublicID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -976,12 +1966,37 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "\"": #go(clearPublicID: .doctypePublicIDDoubleQuoted)
-            case "'": #go(clearPublicID: .doctypePublicIDSingleQuoted)
-            case ">": #go(error: .missingDOCTYPEPublicID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPEPublicID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _: #go(error: .missingQuoteBeforeDOCTYPEPublicID, forceQuirks: .bogusDOCTYPE)
+            case "\"":
+                self.clearPublicID()
+                self.go(to: .doctypePublicIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.clearPublicID()
+                self.go(to: .doctypePublicIDSingleQuoted)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPEPublicID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPEPublicID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _:
+                self.emitError(.missingQuoteBeforeDOCTYPEPublicID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -989,11 +2004,25 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctypePublicIDDoubleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\"": #go(to: .afterDOCTYPEPublicID)
-            case ">": #go(error: .abruptDOCTYPEPublicID, emitForceQuirksDOCTYPE: .data)
-            case "\0": #go(error: .unexpectedNull, appendPublicID: "\u{FFFD}")
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case let c?: #go(appendPublicID: c)
+            case "\"":
+                self.go(to: .afterDOCTYPEPublicID)
+                return .continue
+            case ">":
+                self.emitError(.abruptDOCTYPEPublicID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendPublicID("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendPublicID(c)
             }
         } while true
     }
@@ -1001,11 +2030,25 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctypePublicIDSingleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "'": #go(to: .afterDOCTYPEPublicID)
-            case ">": #go(error: .abruptDOCTYPEPublicID, emitForceQuirksDOCTYPE: .data)
-            case "\0": #go(error: .unexpectedNull, appendPublicID: "\u{FFFD}")
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case let c?: #go(appendPublicID: c)
+            case "'":
+                self.go(to: .afterDOCTYPEPublicID)
+                return .continue
+            case ">":
+                self.emitError(.abruptDOCTYPEPublicID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendPublicID("\u{FFFD}")
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendPublicID(c)
             }
         } while true
     }
@@ -1013,13 +2056,40 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func afterDOCTYPEPublicID(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .betweenDOCTYPEPublicAndSystemIDs)
-            case ">": #go(emitDOCTYPE: .data)
-            case "\"": #go(error: .missingSpaceBetweenDOCTYPEIDs, clearSystemID: .doctypeSystemIDDoubleQuoted)
-            case "'": #go(error: .missingSpaceBetweenDOCTYPEIDs, clearSystemID: .doctypeSystemIDSingleQuoted)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPESystemID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _?: #go(error: .missingQuoteBeforeDOCTYPESystemID, forceQuirks: .bogusDOCTYPE)
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .betweenDOCTYPEPublicAndSystemIDs)
+                return .continue
+            case ">":
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case "\"":
+                self.emitError(.missingSpaceBetweenDOCTYPEIDs)
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.emitError(.missingSpaceBetweenDOCTYPEIDs)
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDSingleQuoted)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _?:
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -1028,12 +2098,35 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case ">": #go(emitDOCTYPE: .data)
-            case "\"": #go(clearSystemID: .doctypeSystemIDDoubleQuoted)
-            case "'": #go(clearSystemID: .doctypeSystemIDSingleQuoted)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPESystemID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _?: #go(error: .missingQuoteBeforeDOCTYPESystemID, forceQuirks: .bogusDOCTYPE)
+            case ">":
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case "\"":
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDSingleQuoted)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _?:
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -1041,13 +2134,42 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func afterDOCTYPESystemKeyword(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\t", "\n", "\u{0C}", " ": #go(to: .beforeDOCTYPESystemID)
-            case "\"": #go(error: .missingSpaceAfterDOCTYPESystemKeyword, clearSystemID: .doctypeSystemIDDoubleQuoted)
-            case "'": #go(error: .missingSpaceAfterDOCTYPESystemKeyword, clearSystemID: .doctypeSystemIDSingleQuoted)
-            case ">": #go(error: .missingDOCTYPESystemID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPESystemID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _?: #go(error: .missingQuoteBeforeDOCTYPESystemID, forceQuirks: .bogusDOCTYPE)
+            case "\t", "\n", "\u{0C}", " ":
+                self.go(to: .beforeDOCTYPESystemID)
+                return .continue
+            case "\"":
+                self.emitError(.missingSpaceAfterDOCTYPESystemKeyword)
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.emitError(.missingSpaceAfterDOCTYPESystemKeyword)
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDSingleQuoted)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPESystemID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _?:
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -1056,12 +2178,37 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case "\"": #go(clearSystemID: .doctypeSystemIDDoubleQuoted)
-            case "'": #go(clearSystemID: .doctypeSystemIDSingleQuoted)
-            case ">": #go(error: .missingDOCTYPESystemID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .missingQuoteBeforeDOCTYPESystemID, .unexpectedNull, forceQuirks: .bogusDOCTYPE)
-            case _?: #go(error: .missingQuoteBeforeDOCTYPESystemID, forceQuirks: .bogusDOCTYPE)
+            case "\"":
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDDoubleQuoted)
+                return .continue
+            case "'":
+                self.clearSystemID()
+                self.go(to: .doctypeSystemIDSingleQuoted)
+                return .continue
+            case ">":
+                self.emitError(.missingDOCTYPESystemID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.emitError(.unexpectedNull)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _?:
+                self.emitError(.missingQuoteBeforeDOCTYPESystemID)
+                self.forceQuirks()
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -1069,11 +2216,25 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctypeSystemIDDoubleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "\"": #go(to: .afterDOCTYPESystemID)
-            case "\0": #go(error: .unexpectedNull, appendSystemID: "\u{FFFD}")
-            case ">": #go(error: .abruptDOCTYPESystemID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case let c?: #go(appendSystemID: c)
+            case "\"":
+                self.go(to: .afterDOCTYPESystemID)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendSystemID("\u{FFFD}")
+            case ">":
+                self.emitError(.abruptDOCTYPESystemID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendSystemID(c)
             }
         } while true
     }
@@ -1081,11 +2242,25 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func doctypeSystemIDSingleQuoted(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "'": #go(to: .afterDOCTYPESystemID)
-            case "\0": #go(error: .unexpectedNull, appendSystemID: "\u{FFFD}")
-            case ">": #go(error: .abruptDOCTYPESystemID, emitForceQuirksDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case let c?: #go(appendSystemID: c)
+            case "'":
+                self.go(to: .afterDOCTYPESystemID)
+                return .continue
+            case "\0":
+                self.emitError(.unexpectedNull)
+                self.appendSystemID("\u{FFFD}")
+            case ">":
+                self.emitError(.abruptDOCTYPESystemID)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case let c?: self.appendSystemID(c)
             }
         } while true
     }
@@ -1094,10 +2269,25 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch self.getChar(from: &input) {
             case "\t", "\n", "\u{0C}", " ": break
-            case ">": #go(emitDOCTYPE: .data)
-            case nil: self.emitError(.eofInDOCTYPE); #goEmitForceQuirksDOCTYPEAndEOF
-            case "\0": #go(error: .unexpectedCharAfterDOCTYPE, .unexpectedNull, to: .bogusDOCTYPE)
-            case _?: #go(error: .unexpectedCharAfterDOCTYPE, to: .bogusDOCTYPE)
+            case ">":
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInDOCTYPE)
+                self.forceQuirks()
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
+            case "\0":
+                self.emitError(.unexpectedCharAfterDOCTYPE)
+                self.emitError(.unexpectedNull)
+                self.go(to: .bogusDOCTYPE)
+                return .continue
+            case _?:
+                self.emitError(.unexpectedCharAfterDOCTYPE)
+                self.go(to: .bogusDOCTYPE)
+                return .continue
             }
         } while true
     }
@@ -1105,9 +2295,15 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func bogusDOCTYPE(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case ">": #go(emitDOCTYPE: .data)
+            case ">":
+                self.emitDOCTYPE()
+                self.go(to: .data)
+                return .continue
             case "\0": self.emitError(.unexpectedNull)
-            case nil: #goEmitDOCTYPEAndEOF
+            case nil:
+                self.emitDOCTYPE()
+                self.emitEOF()
+                return .suspend
             case _: break
             }
         } while true
@@ -1116,9 +2312,14 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func cdataSection(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "]": #go(to: .cdataSectionBracket)
-            case nil: #go(error: .eofInCDATA, emit: .eof)
-            case let c?: #go(emit: c)
+            case "]":
+                self.go(to: .cdataSectionBracket)
+                return .continue
+            case nil:
+                self.emitError(.eofInCDATA)
+                self.emitEOF()
+                return .suspend
+            case let c?: self.emit(c)
             }
         } while true
     }
@@ -1126,9 +2327,19 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func cdataSectionBracket(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "]": #go(to: .cdataSectionEnd)
-            case nil: #go(error: .eofInCDATA, emit: "]", .eof)
-            case let c?: #go(emit: "]", c, to: .cdataSection)
+            case "]":
+                self.go(to: .cdataSectionEnd)
+                return .continue
+            case nil:
+                self.emitError(.eofInCDATA)
+                self.emit("]")
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit("]")
+                self.emit(c)
+                self.go(to: .cdataSection)
+                return .continue
             }
         } while true
     }
@@ -1136,10 +2347,20 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
     private mutating func cdataSectionEnd(_ input: inout BufferQueue) -> ProcessResult {
         repeat {
             switch self.getChar(from: &input) {
-            case "]": #go(emit: "]")
-            case ">": #go(to: .data)
-            case nil: #go(error: .eofInCDATA, emit: "]", .eof)
-            case let c?: #go(emit: "]", c, to: .cdataSection)
+            case "]": self.emit("]")
+            case ">":
+                self.go(to: .data)
+                return .continue
+            case nil:
+                self.emitError(.eofInCDATA)
+                self.emit("]")
+                self.emitEOF()
+                return .suspend
+            case let c?:
+                self.emit("]")
+                self.emit(c)
+                self.go(to: .cdataSection)
+                return .continue
             }
         } while true
     }
@@ -1461,8 +2682,10 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch charRefTokenizer.step(tokenizer: &self, input: &input) {
             case .continue: continue
-            case .doneChars(let c1, let c2): #go(emit: c1, c2)
-            case .doneChar(let c): #go(emit: c)
+            case .doneChars(let c1, let c2):
+                self.emit(c1)
+                self.emit(c2)
+            case .doneChar(let c): self.emit(c)
             }
             break
         } while true
@@ -1474,8 +2697,10 @@ public struct Tokenizer<Sink: ~Copyable & TokenSink>: ~Copyable {
         repeat {
             switch charRefTokenizer.step(tokenizer: &self, input: &input) {
             case .continue: continue
-            case .doneChars(let c1, let c2): #go(appendAttrValue: c1, c2)
-            case .doneChar(let c): #go(appendAttrValue: c)
+            case .doneChars(let c1, let c2):
+                self.appendAttrValue(c1)
+                self.appendAttrValue(c2)
+            case .doneChar(let c): self.appendAttrValue(c)
             }
             break
         } while true
