@@ -3,7 +3,6 @@ coverage:
     - zyphy.lcov
   exclude:
     - ".build/**"
-    - "Sources/TokenizerMacros/**"
     - "Tests/**"
   badge:
     path: coverage.svg
