@@ -3,12 +3,14 @@ public import Str
 
 public struct BufferQueue: ~Copyable, Sendable {
     @usableFromInline
-    var buffers: Deque<StrSlice>
+    var buffers: UniqueDeque<StrSlice>
 
     @inline(always)
     @export(implementation)
     public init(_ buf: StrSlice) {
-        self.buffers = [buf]
+        self.buffers = .init(capacity: 1) { span in
+            span.append(buf)
+        }
     }
 
     mutating func prepend(_ buf: StrSlice) {
@@ -17,7 +19,8 @@ public struct BufferQueue: ~Copyable, Sendable {
     }
 
     func peek() -> Char? {
-        self.buffers.first.flatMap { $0.first }
+        guard !self.buffers.isEmpty else { return nil }
+        return self.buffers[0].first
     }
 
     mutating func popFirst() -> Char? {
