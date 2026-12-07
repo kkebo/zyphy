@@ -4,6 +4,9 @@ coverage:
   exclude:
     - ".build/**"
     - "Tests/**"
+    - "/^derived/**"
+    - "/^src/Sources/DequeModule/**"
+    - "/^src/Sources/InternalCollectionsUtilities/**"
   badge:
     path: coverage.svg
 push:
