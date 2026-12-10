@@ -120,6 +120,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           clean: false
+      - run: ./.github/scripts/ci-install-swift.sh
       - run: swift package --package-path Benchmarks --force-resolved-versions benchmark baseline update base --no-progress --quiet
       - name: swift package benchmark baseline check
         id: check
