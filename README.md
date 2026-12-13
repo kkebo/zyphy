@@ -26,6 +26,7 @@ Icons:
 
 - [Swiftly](https://www.swift.org/install/)
 - Swift toolchain: Just run `swiftly install` after installing Swiftly
+  - We can't use a stable toolchain yet because Zyphy is using experimental [code item macros](https://github.com/swiftlang/swift-evolution/blob/main/visions/macros.md#macro-roles).
 
 ## Building
 
