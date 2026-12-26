@@ -7,8 +7,6 @@ coverage:
     - "/^derived/**"
     - "/^src/Sources/DequeModule/**"
     - "/^src/Sources/InternalCollectionsUtilities/**"
-  badge:
-    path: coverage.svg
 push:
   if: is_default_branch
   message: 'docs: update by octocov [skip ci]'
